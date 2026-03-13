@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <title>火球生存</title>
+    <style>
+        body { background: #1a1a1a; color: #fff; font-family: "Microsoft JhengHei", "微軟正黑體", sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; overflow: hidden; }
+        #main-layout { display: flex; align-items: flex-end; }
+        #history-panel { width: 180px; background: rgba(0,0,0,0.8); border: 2px solid #444; padding: 15px; border-radius: 10px; margin-right: 20px; height: 420px; box-shadow: 0 0 20px rgba(0,0,0,0.5); display: flex; flex-direction: column; }
+        #history-list { list-style: none; padding: 0; font-size: 14px; color: #aaa; flex-grow: 1; }
+        #history-list li { margin-bottom: 8px; border-bottom: 1px solid #333; padding-bottom: 4px; }
+        #history-list li:first-child { color: #ffd700; font-weight: bold; font-size: 16px; border-bottom-color: #ffd700; }
+        #dev-credit { font-size: 12px; color: #555; text-align: center; margin-top: 10px; border-top: 1px solid #333; padding-top: 5px; }
+        
+        #ui { text-align: center; margin-bottom: 10px; user-select: none; width: 600px; }
+        #cd-container { width: 220px; height: 10px; background: #333; border-radius: 5px; margin: 8px auto; overflow: hidden; border: 1px solid #555; }
+        #cd-bar { width: 100%; height: 100%; background: linear-gradient(90deg, #00c6ff, #0072ff); transition: width 0.1s linear; }
+        #game-container { position: relative; width: 600px; height: 400px; background: #000; border: 4px solid #444; border-radius: 10px; cursor: none; overflow: hidden; transition: background 1.5s ease; }
+        #player { position: absolute; width: 25px; height: 25px; background: #00ff00; border-radius: 5px; box-shadow: 0 0 15px #00ff00; z-index: 100; pointer-events: none; }
+        .item { position: absolute; width: 30px; height: 30px; display: flex; align-items: center; justify-content: center; font-size: 24px; user-select: none; z-index: 50; }
+        .food { border: 2px solid #ffd700; border-radius: 50%; background: rgba(255, 215, 0, 0.2); box-shadow: 0 0 12px #ffd700; animation: pulse 0.8s infinite alternate; }
+        @keyframes pulse { from { transform: scale(1); } to { transform: scale(1.2); } }
+        .score-popup { position: absolute; font-weight: bold; animation: fadeUp 1s forwards; pointer-events: none; z-index: 200; text-shadow: 2px 2px 2px #000; }
+        @keyframes fadeUp { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(-50px); } }
+    </style>
+</head>
+<body>
+    <div id="main-layout">
+        <div id="history-panel">
+            <h3 style="margin-top:0; color:#ffd700; text-align:center;">🏆 傳奇紀錄</h3>
+            <ul id="history-list"></ul>
+            <div id="dev-credit">Developed by 阿聖</div>
+        </div>
+        <div id="game-side">
+            <div id="ui">
+                <h2 id="score-text" style="margin:5px 0;">分數：0</h2>
+                <h3 id="hp-text" style="margin:5px 0;">生命值：❤️❤️❤️</h3>
+                <div id="cd-text" style="color:#00ffff; font-size:12px; font-weight:bold;">大招能量：READY</div>
+                <div id="cd-container"><div id="cd-bar"></div></div>
+                <div id="msg"><p style="color:#888;">🔥 閃避火球 | 🍎🍒 補給金邊 | 空白鍵大招</p></div>
+            </div>
+            <div id="game-container"><div id="player"></div></div>
+        </div>
+    </div>
+
+    <script>
+        const arena = document.getElementById('game-container'), player = document.getElementById('player'),
+              scoreText = document.getElementById('score-text'), hpText = document.getElementById('hp-text'),
+              cdBar = document.getElementById('cd-bar'), cdText = document.getElementById('cd-text'), 
+              msg = document.getElementById('msg'), historyList = document.getElementById('history-list');
+        
+        let score = 0, hp = 3, active = false, canUlt = true, lastPhase = 0;
+        const config = { appleChance: 0.15, cherryChance: 0.08, blueFireChance: 0.1, maxHP: 5 };
+
+        function loadHistory() {
+            const saved = JSON.parse(localStorage.getItem('fire_game_history') || '[]');
+            // 把這裡的 Pts 改成了 (分)
+            historyList.innerHTML = saved.map((s, i) => `<li>No.${i+1} ———— ${s} 分</li>`).join('');
+        }
+        
+        function saveScore(newScore) {
+            let saved = JSON.parse(localStorage.getItem('fire_game_history') || '[]');
+            saved.push(newScore);
+            saved.sort((a, b) => b - a);
+            saved = saved.slice(0, 10);
+            localStorage.setItem('fire_game_history', JSON.stringify(saved));
+            loadHistory();
+        }
+
+        loadHistory();
+
+        function forceClearAll() {
+            let id = window.setInterval(null, 0); 
+            while (id--) window.clearInterval(id);
+            document.querySelectorAll('.item').forEach(en => en.remove());
+        }
+
+        arena.addEventListener('mousemove', (e) => {
+            const rect = arena.getBoundingClientRect();
+            player.style.left = (e.clientX - rect.left - 12) + 'px';
+            player.style.top = (e.clientY - rect.top - 12) + 'px';
+        });
+
+        arena.addEventListener('dblclick', () => {
+            if (!active) {
+                forceClearAll(); active = true; score = 0; hp = 3; canUlt = true; lastPhase = 0;
+                updateUI(); msg.style.visibility = "hidden"; arena.style.borderColor = "#00ff00"; 
+                arena.style.background = "#000"; spawnObject(); 
+            }
+        });
+
+        function updateUI() {
+            scoreText.innerText = "分數：" + score;
+            let hearts = ""; for(let i=0; i<hp; i++) hearts += "❤️";
+            hpText.innerText = "生命值：" + (hearts || "亡");
+            
+            let currentPhase = 0;
+            if (score >= 150) { arena.style.background = "#400000"; currentPhase = 3; }
+            else if (score >= 100) { arena.style.background = "#000040"; currentPhase = 2; }
+            else if (score >= 50) { arena.style.background = "#222"; currentPhase = 1; }
+            
+            if (currentPhase > lastPhase) {
+                showPopup("LEVEL UP!", parseFloat(player.style.left), parseFloat(player.style.top), "#00ffff");
+                lastPhase = currentPhase;
+            }
+        }
+
+        window.addEventListener('keydown', (e) => {
+            if (e.code === "Space" && active && canUlt) {
+                const fires = document.querySelectorAll('.enemy-fire');
+                if (fires.length > 0) {
+                    score += fires.length; updateUI();
+                    showPopup("ULT KILL +" + fires.length, parseFloat(player.style.left), parseFloat(player.style.top), "#ffff00");
+                }
+                fires.forEach(f => f.remove());
+                const currentBg = arena.style.background;
+                arena.style.background = "#fff";
+                setTimeout(() => { arena.style.background = currentBg; }, 50);
+
+                canUlt = false; cdText.innerText = "能量充填中..."; cdBar.style.width = "0%";
+                let start = Date.now();
+                let timer = setInterval(() => {
+                    let progress = ((Date.now() - start) / 5000) * 100;
+                    cdBar.style.width = progress + "%";
+                    if (progress >= 100) { clearInterval(timer); canUlt = true; cdText.innerText = "大招能量：READY"; }
+                }, 100);
+            }
+        });
+
+        function spawnObject() {
+            if (!active) return;
+            const obj = document.createElement('div');
+            obj.className = 'item';
+            let roll = Math.random(), type = 'fire', dmg = 1;
+            let currentBlueChance = config.blueFireChance + (score / 30) * 0.05;
+
+            if (roll < config.cherryChance) { type = 'cherry'; obj.innerText = "🍒"; obj.classList.add('food'); }
+            else if (roll < config.cherryChance + config.appleChance) { type = 'apple'; obj.innerText = "🍎"; obj.classList.add('food'); }
+            else if (roll < config.cherryChance + config.appleChance + currentBlueChance) {
+                type = 'blue'; obj.innerText = "🟦"; dmg = 2; obj.classList.add('enemy-fire');
+                obj.style.filter = "drop-shadow(0 0 8px #0055ff)";
+            } else { type = 'fire'; obj.innerText = "🔥"; obj.classList.add('enemy-fire'); }
+
+            obj.style.left = '600px';
+            obj.style.top = Math.random() * 370 + 'px';
+            arena.appendChild(obj);
+
+            let x = 600;
+            const moveTimer = setInterval(() => {
+                if (!obj.parentElement) { clearInterval(moveTimer); return; }
+                if (!active) { clearInterval(moveTimer); obj.remove(); return; }
+                x -= (4.5 + score / 35);
+                obj.style.left = x + 'px';
+                if (x < -35) { clearInterval(moveTimer); obj.remove(); if (type !== 'apple' && type !== 'cherry') { score++; updateUI(); } }
+                const px = parseFloat(player.style.left), py = parseFloat(player.style.top), oy = parseFloat(obj.style.top);
+                if (Math.abs(px - x) < 26 && Math.abs(py - oy) < 26) {
+                    clearInterval(moveTimer); obj.remove();
+                    if (type === 'fire' || type === 'blue') {
+                        hp -= dmg; arena.style.borderColor = "red";
+                        showPopup("-" + dmg + " HP", px, py, "#ff4444");
+                        setTimeout(() => { if(active) arena.style.borderColor = "#00ff00"; }, 200);
+                    } else {
+                        let heal = (type === 'apple' ? 1 : 2);
+                        hp = Math.min(config.maxHP, hp + heal);
+                        showPopup("+" + heal + " HP", px, py, "#ffd700");
+                    }
+                    updateUI();
+                    if (hp <= 0) { active = false; forceClearAll(); saveScore(score); alert("遊戲結束！最終分數：" + score); msg.style.visibility = "visible"; arena.style.borderColor = "#444"; }
+                }
+            }, 20);
+            setTimeout(spawnObject, Math.max(120, 750 - score * 4));
+        }
+
+        function showPopup(text, x, y, color) {
+            const p = document.createElement('div');
+            p.className = 'score-popup'; p.innerText = text;
+            p.style.left = x + 'px'; p.style.top = y + 'px'; p.style.color = color;
+            arena.appendChild(p);
+            setTimeout(() => p.remove(), 1000);
+        }
+    </script>
+</body>
+</html>
